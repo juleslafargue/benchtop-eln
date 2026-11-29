@@ -571,7 +571,7 @@ def test_release_notes_never_mention_a_github_account():
     assert m("- @mentions: accented letters work (@nn picks Nadia).") == "- `@mentions`: accented letters work (`@nn` picks Nadia)."
     assert m("Typing @jo. at the end") == "Typing `@jo`. at the end"
     assert m("Already code: `@nn` and `type @bob here`") == "Already code: `@nn` and `type @bob here`"
-    assert m("Mail Jules@lafargue.name or s@example.invalid") == "Mail Jules@lafargue.name or s@example.invalid"
+    assert m("Mail jo.smith@example.org or s@example.invalid") == "Mail jo.smith@example.org or s@example.invalid"
     assert m("A lone @ sign, @-1 and 50 @ 2 g") == "A lone @ sign, @-1 and 50 @ 2 g"
 
 
