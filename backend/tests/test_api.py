@@ -171,7 +171,9 @@ def test_search_modes(client, users, notebook):
     assert sim["materials"][0]["name"] == "Toluene"
 
 
-def test_audit_chain(client, users, admin):
+def test_audit_chain(client, users, admin, notebook):
+    for title in ("Audit one", "Audit two", "Audit three"):  # something on the trail, whatever ran before
+        new_exp(client, users["alice"], notebook, title=title)
     assert client.get("/api/audit", headers=users["alice"]).status_code == 403
     v = client.get("/api/audit/verify", headers=admin).json()
     assert v["ok"] and v["checked"] > 10

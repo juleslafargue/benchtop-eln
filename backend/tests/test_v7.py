@@ -137,9 +137,14 @@ def test_lookup_registers_safety(client, H):
     assert d["safety"]["age_days"] == 0 and not d["safety"]["stale"]
 
 
-def test_material_safety_refresh_and_change_detection(client, H):
+def _ethanol(client, H) -> dict:
+    """The lab's ethanol (registered here unless an earlier test did)."""
     r = client.post("/api/materials", headers=H, json={"name": "Ethanol (abs.)", "smiles": "CCO", "kind": "solvent"})
-    m = r.json() if r.status_code == 201 else next(x for x in client.get("/api/materials", headers=H).json() if x["inchikey"] == "LFQSCWFLJHTTHZ-UHFFFAOYSA-N")
+    return r.json() if r.status_code == 201 else next(x for x in client.get("/api/materials", headers=H).json() if x["inchikey"] == "LFQSCWFLJHTTHZ-UHFFFAOYSA-N")
+
+
+def test_material_safety_refresh_and_change_detection(client, H):
+    m = _ethanol(client, H)
     client.post(f"/api/materials/{m['id']}/safety/refresh", headers=H)
     got = client.get(f"/api/materials/{m['id']}", headers=H).json()
     assert got["safety"]["status"] == "ok" and got["safety"]["data"]["hazards"][0]["code"] == "H225"
@@ -170,7 +175,8 @@ def test_material_safety_refresh_and_change_detection(client, H):
 
 
 def test_offline_keeps_old_data(client, H):
-    m = next(x for x in client.get("/api/materials", headers=H).json() if x["inchikey"] == "LFQSCWFLJHTTHZ-UHFFFAOYSA-N")
+    m = _ethanol(client, H)
+    assert client.post(f"/api/materials/{m['id']}/safety/refresh", headers=H).json()["status"] == "ok"  # looked up once
     STATE["offline"] = True
     r = client.post(f"/api/materials/{m['id']}/safety/refresh", headers=H)
     assert r.status_code == 200
@@ -208,15 +214,22 @@ def test_experiment_safety_rules(client, H):
     assert "H360D" in html and "Halogen-free" in html
 
 
-def test_green_metrics_and_scale_up(client, H):
+SUZUKI = [{"role": "reactant", "name": "4-bromoanisole", "smiles": "COc1ccc(Br)cc1", "basis": "mass", "mass_mg": 187.0, "limiting": True},
+          {"role": "reactant", "name": "PhB(OH)2", "smiles": "OB(O)c1ccccc1", "basis": "equiv", "equiv": 1.2},
+          {"role": "solvent", "name": "dioxane", "smiles": "C1COCCO1", "basis": "volume", "volume_ml": 4.0, "density": 1.033},
+          {"role": "product", "name": "4-methoxybiphenyl", "smiles": "COc1ccc(-c2ccccc2)cc1", "actual_mass_mg": 158.2}]
+
+
+def _suzuki(client, H) -> tuple[dict, dict]:
+    """A Suzuki coupling written up with its yield: the experiment, and its reaction section's content."""
     nb = client.post("/api/notebooks", headers=H, json={"name": "Green NB"}).json()
     exp = client.post("/api/experiments", headers=H, json={"title": "Suzuki", "notebook_id": nb["id"]}).json()
     rxn = next(e for e in client.get(f"/api/experiments/{exp['id']}", headers=H).json()["entries"] if e["kind"] == "reaction")
-    rows = [{"role": "reactant", "name": "4-bromoanisole", "smiles": "COc1ccc(Br)cc1", "basis": "mass", "mass_mg": 187.0, "limiting": True},
-            {"role": "reactant", "name": "PhB(OH)2", "smiles": "OB(O)c1ccccc1", "basis": "equiv", "equiv": 1.2},
-            {"role": "solvent", "name": "dioxane", "smiles": "C1COCCO1", "basis": "volume", "volume_ml": 4.0, "density": 1.033},
-            {"role": "product", "name": "4-methoxybiphenyl", "smiles": "COc1ccc(-c2ccccc2)cc1", "actual_mass_mg": 158.2}]
-    c = client.put(f"/api/entries/{rxn['id']}", headers=H, json={"content": {"rows": rows, "conditions": {}}}).json()["content"]
+    return exp, client.put(f"/api/entries/{rxn['id']}", headers=H, json={"content": {"rows": SUZUKI, "conditions": {}}}).json()["content"]
+
+
+def test_green_metrics_and_scale_up(client, H):
+    exp, c = _suzuki(client, H)
     m = c["totals"]["metrics"]
     # AE = 184.24 / (187.04 + 121.93) = 59.6 %
     assert m["atom_economy_pct"] == pytest.approx(59.6, abs=0.1)
@@ -238,6 +251,7 @@ def test_green_metrics_and_scale_up(client, H):
 
 
 def test_compounds_and_druglikeness(client, H):
+    _suzuki(client, H)  # 4-methoxybiphenyl, made with a yield
     rows = client.get("/api/compounds", headers=H).json()
     biaryl = next(r for r in rows if r["formula"] == "C13H12O")
     assert biaryl["lipinski_violations"] == [] and 0 < biaryl["qed"] <= 1 and biaryl["best_yield"]
