@@ -1,8 +1,10 @@
 """0.36.4: `./benchtop update` stopped on a Mac with "NEWV?: unbound variable" (in every zip copy since 0.19.0).
 
 macOS's bash 3.2, in a UTF-8 locale, reads the first byte of a non-ASCII character straight after a variable name
-("$NEWV…") as part of the name, and `set -u` makes the unknown variable fatal. Bash 5 on Linux (and in CI) doesn't,
-so nothing caught it. Every variable followed directly by a non-ASCII character must be written in braces: "${NEWV}…".
+("$NEWV…") as part of the name, and `set -u` makes the unknown variable fatal. Bash 5 on Linux (where every test ran)
+doesn't, so nothing caught it. Every variable followed directly by a non-ASCII character must be written in braces:
+"${NEWV}…". This test finds them anywhere; GitHub's Mac job also runs the tests that drive the launcher with macOS's
+own bash 3.2 in a UTF-8 locale, and first checks that bash there stops on "$V…" as a Mac's does.
 """
 from __future__ import annotations
 
