@@ -25,7 +25,7 @@ import pytest
 
 from app import eln, eln_import
 from app.routers.experiments import clean_html
-from tests.test_v20_eln import _crate, _import, _preview, _simple, nb2  # noqa: F401  (fixture)
+from tests.test_v20_eln import _crate, _import, _preview, _simple
 
 
 def _benchtop(record: dict, files: dict[str, bytes] | None = None) -> bytes:

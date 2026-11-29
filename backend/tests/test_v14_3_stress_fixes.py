@@ -15,7 +15,7 @@ from app import check, mailer, sitesettings, timestamps, witness
 from app.db import engine
 from app.models import EmailLog, Experiment, Notification, SignatureTimestamp, User, WitnessRequest, utcnow
 from tests.fake_tsa import FakeTSA
-from tests.test_v14_witness_timestamps import PW, _emails, _exp, _sign_and_get, _uid, outbox, tsa  # noqa: F401
+from tests.test_v14_witness_timestamps import PW, _emails, _exp, _sign_and_get, _uid
 
 
 # ------------------------------------------------------------------ witness requests at the same moment

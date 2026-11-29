@@ -4,7 +4,6 @@ from rdkit import Chem
 
 from app import nmrpredict
 from tests.test_v2 import new_exp
-from tests.test_v8_nmr import no_bundled, table, write_fixture  # noqa: F401  (fixtures)
 
 PW = "lab-bench-pw-2026"
 

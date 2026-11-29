@@ -19,7 +19,7 @@ from app import archive, pdfa, sitesettings
 from app.db import engine
 from app.models import User
 from tests import pdfa_checks
-from tests.test_v34_archive import PW, dated, record, sign, tsa, witness  # noqa: F401 - tsa is a fixture
+from tests.test_v34_archive import dated, record, sign, witness
 
 
 class _Text(str):

@@ -1,7 +1,8 @@
 """0.36.3: updating safely (a stress test of updating and installing).
 
 Run the real launcher (and deploy/update-server.sh) against stand-ins, as tests/test_v19_updates.py does: a local Git
-repository for GitHub, a release list on disk, a stand-in npm, git, rm and docker where a test needs one.
+repository for GitHub, a release list on disk, a stand-in npm, git, ps, rm and docker where a test needs one. The
+copies of Benchtop and the stand-in GitHub (git_hub, zip_lab) are in tests/update_kit.py and conftest.py.
 
 - U1  a data folder given as a relative path (inside backend/) survives rollback, whichever folder it's run from
 - U2  an update or rollback never deletes your own files in Benchtop's folders (the release lists its own files)
@@ -39,9 +40,8 @@ import pytest
 
 from app import install, updates
 from app.config import settings
-from tests.test_v19_updates import (  # noqa: F401 - venv, git_lab and zip_lab are fixtures used here
-    REPO, Lab, _attach_env, _free_port, _releases_file, _zip_of, git, git_lab, make_program, needs_tools, release,
-    set_version, venv, version_of, zip_lab,
+from tests.update_kit import (
+    REPO, Lab, _free_port, _zip_of, git, make_program, needs_tools, run_in, set_version, stand_in, version_of,
 )
 
 PREV = ".benchtop-previous"
@@ -54,17 +54,6 @@ def changes(root: Path) -> str:
     return "\n".join(ln for ln in git(root, "status", "--porcelain").splitlines() if "backend/.venv" not in ln)
 
 
-def run_in(lab: Lab, *args: str, cwd: Path | None = None, ok: bool = True, env: dict | None = None,
-           new_session: bool = False, launcher: Path | None = None) -> subprocess.CompletedProcess:
-    """./benchtop ARGS, from any folder (Lab.run always runs it from the Benchtop folder)."""
-    r = subprocess.run(["bash", str(launcher or lab.root / "benchtop"), *args], cwd=cwd or lab.root, env=env or lab.env,
-                       capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL, start_new_session=new_session)
-    r.out = r.stdout + r.stderr  # type: ignore[attr-defined]
-    if ok and r.returncode:
-        raise AssertionError(f"./benchtop {' '.join(args)} failed ({r.returncode}):\n{r.out}")
-    return r
-
-
 def newer_zip(src: Path, out: Path, v: str, extra: dict[str, str] | None = None) -> Path:
     set_version(src, v)
     for rel, text in (extra or {}).items():
@@ -73,13 +62,6 @@ def newer_zip(src: Path, out: Path, v: str, extra: dict[str, str] | None = None)
     git(src, "add", "-A")
     git(src, "commit", "-qm", f"v{v}")
     return _zip_of(src, out)
-
-
-def stand_in(folder: Path, name: str, script: str) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / name).write_text(script)
-    (folder / name).chmod(0o755)
-    return folder
 
 
 # ---------------------------------------------------------------- U1: a relative data folder
@@ -231,39 +213,6 @@ case "$1" in
   run) mkdir -p dist; echo '<!doctype html><title>Benchtop</title>' > dist/index.html ;;
 esac
 """
-LOCK = '{\n  "name": "benchtop-frontend",\n  "version": "0.10.0",\n  "lockfileVersion": 3,\n  "packages": {\n    "": {\n      "name": "benchtop-frontend",\n      "version": "0.10.0"\n    }\n  }\n}\n'
-
-
-@pytest.fixture
-def git_hub(tmp_path, venv):
-    """GitHub with 50.0.0 (with a package-lock.json kept at 0.10.0, as Benchtop's is), a clone of it, and a way to
-    release newer versions."""
-    src = make_program(tmp_path / "src", "50.0.0")
-    (src / "frontend/package-lock.json").write_text(LOCK)
-    git(src, "add", "-A")
-    git(src, "commit", "-qm", "the lock")
-    git(src, "tag", "-f", "v50.0.0")
-    hub = tmp_path / "github.git"
-    git(tmp_path, "clone", "-q", "--bare", str(src), str(hub))
-    clone = tmp_path / "benchtop"
-    git(tmp_path, "clone", "-q", str(hub), str(clone))
-    _attach_env(clone, venv)
-    lab = Lab(clone, tmp_path / "data")
-    lab.make_data()
-
-    def publish(v: str, extra: dict[str, str] | None = None, tag: bool = True) -> str:
-        set_version(src, v)
-        for rel, text in (extra or {}).items():
-            (src / rel).parent.mkdir(parents=True, exist_ok=True)
-            (src / rel).write_text(text)
-        git(src, "add", "-A")
-        git(src, "commit", "-qm", f"v{v}: newer")
-        if tag:
-            git(src, "tag", "-f", f"v{v}")
-        git(src, "push", "-q", "--force", str(hub), "main", "--tags")
-        return git(src, "rev-parse", "HEAD").strip()
-
-    return lab, src, hub, publish
 
 
 @needs_tools

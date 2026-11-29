@@ -6,7 +6,6 @@ import subprocess
 import zipfile
 from datetime import timedelta
 
-import pytest
 from sqlmodel import Session, select
 
 from app import check, mailer, sitesettings, timestamps, witness
@@ -15,28 +14,6 @@ from app.models import EmailLog, Notification, SignatureTimestamp, User, Witness
 from tests.fake_tsa import FakeTSA
 
 PW = "lab-bench-pw-2026"
-
-
-@pytest.fixture()
-def outbox(monkeypatch):
-    sent = []
-    monkeypatch.setattr(mailer, "synchronous", True)
-    monkeypatch.setattr(mailer, "transport", lambda msg, cfg: sent.append(msg))
-    sitesettings.update("email", {"host": "smtp.example.org", "from_address": "eln@example.org", "password": "s3cret-app-pw"})
-    yield sent
-    sitesettings.update("email", {"host": "", "from_address": ""})
-
-
-@pytest.fixture()
-def tsa(monkeypatch):
-    fake = FakeTSA()
-    monkeypatch.delenv("BENCHTOP_TIMESTAMPS", raising=False)
-    monkeypatch.setattr(timestamps, "synchronous", True)
-    monkeypatch.setattr(timestamps, "transport", fake)
-    monkeypatch.setattr(timestamps, "_skip_until", 0.0)
-    sitesettings.update("timestamps", {"enabled": True, "tsa_url": "http://tsa.example.org"})
-    yield fake
-    sitesettings.update("timestamps", {"enabled": False})
 
 
 def _emails(client, users):

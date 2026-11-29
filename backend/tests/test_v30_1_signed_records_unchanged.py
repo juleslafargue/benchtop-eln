@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_v24_upgrades import chosen, restore_and_upgrade, run
+from tests.update_kit import chosen, restore_and_upgrade, run
 
 pytestmark = pytest.mark.skipif(not (Path(__file__).resolve().parent / "upgrades").is_dir(),
                                 reason="the release zip leaves the upgrade test's data out; it's in the Git repository")

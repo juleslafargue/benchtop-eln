@@ -6,7 +6,6 @@ import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import pytest
 from sqlmodel import Session, select
 
 from app import check, instruments
@@ -24,38 +23,6 @@ def at(seconds: float) -> datetime:
 
 def scan(seconds: float):
     return instruments.scan_all(now=at(seconds))
-
-
-@pytest.fixture(scope="module")
-def people(client, admin, users):
-    """alice and bob (scientists), vic (read-only), and carl, who is in no group."""
-    client.post("/api/users", headers=admin, json={"username": "carl", "password": PW, "must_change": False,
-                                                   "full_name": "Carl", "role": "scientist"})
-    r = client.post("/api/auth/login", json={"username": "carl", "password": PW})
-    ids = {u["username"]: u["id"] for u in client.get("/api/users", headers=admin).json()}
-    return {**users, "carl": {"Authorization": f"Bearer {r.json()['token']}"}, "ids": ids}
-
-
-@pytest.fixture()
-def folder(tmp_path):
-    d = tmp_path / "instrument"
-    d.mkdir()
-    return d
-
-
-@pytest.fixture()
-def add(client, admin):
-    made = []
-
-    def _add(folder: Path, kind="files", **kw):
-        r = client.post("/api/instruments", headers=admin, json={"name": kw.pop("name", "Test instrument"), "kind": kind,
-                                                                  "folder": str(folder), **kw})
-        assert r.status_code == 201, r.text
-        made.append(r.json()["id"])
-        return r.json()
-    yield _add
-    for i in made:  # stop watching, so later tests' scans don't look at these folders
-        client.delete(f"/api/instruments/{i}", headers=admin)
 
 
 def new_exp(client, h, nb, title="Instrument exp"):

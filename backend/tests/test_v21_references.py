@@ -376,11 +376,11 @@ def test_check_report_never_says_all_1(client, users, notebook, tmp_path):
 
 # ---------------------------------------------------------------------------------------------------- the launcher
 
-from test_v19_updates import Lab, _attach_env, make_program, needs_tools, venv  # noqa: E402,F401  (venv is a fixture)
+from tests.update_kit import Lab, _attach_env, make_program, needs_tools  # noqa: E402
 
 
 @pytest.fixture
-def lab(tmp_path, venv):  # noqa: F811
+def lab(tmp_path, venv):
     root = make_program(tmp_path / "benchtop", "21.0.0")
     _attach_env(root, venv)
     lab = Lab(root, tmp_path / "data")

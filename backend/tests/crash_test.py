@@ -331,7 +331,7 @@ def _check_backups(data: Path, done: set[str]) -> None:
 
 def _old_lab(root: Path) -> Path:
     """The 0.9.3 demo lab, restored with today's ./benchtop restore but not yet started (so not yet upgraded)."""
-    from test_v24_upgrades import place_backup
+    from update_kit import place_backup
     zp = place_backup(OLD_VERSION, root / "old-backup")
     data = root / "old-lab"
     r = run(["-m", "app.backup", "restore", str(zp)], data)
@@ -341,7 +341,7 @@ def _old_lab(root: Path) -> Path:
 
 
 def _rows(db: Path) -> dict[str, tuple[list[str], list[tuple]]]:
-    from test_v24_upgrades import tables
+    from update_kit import tables
     return tables(db)
 
 

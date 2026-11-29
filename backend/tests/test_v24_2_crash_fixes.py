@@ -26,8 +26,7 @@ from pathlib import Path
 
 import httpx
 
-from tests.test_v19_updates import needs_tools, venv, version_of, zip_lab  # noqa: F401 (fixtures)
-from tests.test_v24_upgrades import BACKEND, env_for, server
+from tests.update_kit import BACKEND, env_for, needs_tools, place_backup, server, version_of
 
 PW = "crash-test-pw-2026"
 
@@ -280,8 +279,6 @@ def test_an_update_cut_off_part_way_wont_run_and_rollback_puts_the_old_version_b
 def test_the_backup_made_before_an_upgrade_passes_its_check(tmp_path):
     """It keeps the old version's database on purpose (so the old Benchtop can restore it). Its check (the weekly
     backup test, Admin → Test backup, ./benchtop check FILE) failed with an error, reading it with today's tables."""
-    from tests.test_v24_upgrades import place_backup
-
     zp = place_backup("v0.9.3", tmp_path / "backups")
     before = zp.read_bytes()
     r = subprocess.run([sys.executable, "-m", "app.check", str(zp)], cwd=BACKEND, env=env_for(tmp_path / "data"),

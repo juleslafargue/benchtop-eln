@@ -112,11 +112,6 @@ def _import(client, h, data: bytes, nb, keys=None, name="export.eln"):
     return p, r2.json()
 
 
-@pytest.fixture()
-def nb2(client, users):
-    return client.post("/api/notebooks", headers=users["bob"], json={"name": "Bob's imports"}).json()
-
-
 # ---------------------------------------------------------------------------------------------------- export
 
 

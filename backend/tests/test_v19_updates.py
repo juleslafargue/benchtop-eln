@@ -10,18 +10,13 @@
 """
 from __future__ import annotations
 
-import hashlib
 import http.server
-import importlib.util
 import json
 import os
 import re
 import shutil
-import socket
 import subprocess
-import sys
 import threading
-import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -30,153 +25,11 @@ import pytest
 
 from app import install, updates
 from app.config import settings
+from tests.update_kit import REPO, _built_ui, _releases_file, git, make_program, needs_tools, release, set_version, version_of
 
-REPO = Path(__file__).resolve().parents[2]
-HAVE_TOOLS = all(shutil.which(t) for t in ("git", "unzip", "curl", "bash"))
-needs_tools = pytest.mark.skipif(not HAVE_TOOLS, reason="needs git, unzip, curl and bash")
-
-
-def _load_release():
-    spec = importlib.util.spec_from_file_location("benchtop_release", REPO / "deploy/release.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    return mod
-
-
-release = _load_release()
-
-# ---------------------------------------------------------------- a small Benchtop to update
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def git(cwd: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
-                          env={**os.environ, "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.invalid",
-                               "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.invalid"}).stdout
-
-
-def set_version(root: Path, v: str) -> None:
-    p = root / "backend/app/__init__.py"
-    p.write_text(re.sub(r'^__version__ = ".*"', f'__version__ = "{v}"', p.read_text(), flags=re.M))
-    pkg = root / "frontend/package.json"
-    pkg.write_text(re.sub(r'"version": "[^"]+"', f'"version": "{v}"', pkg.read_text(), count=1))
-
-
-def version_of(root: Path) -> str:
-    return re.search(r'^__version__ = "([^"]+)"', (root / "backend/app/__init__.py").read_text(), re.M).group(1)
-
-
-def _built_ui(root: Path) -> None:
-    dist = root / "frontend/dist"
-    dist.mkdir(parents=True, exist_ok=True)
-    (dist / "index.html").write_text("<!doctype html><title>Benchtop</title>")
-    later = time.time() + 60  # built after the sources, as a release's is
-    os.utime(dist / "index.html", (later, later))
-
-
-def make_program(dest: Path, v: str) -> Path:
-    """The parts of Benchtop the launcher needs, as a Git repository at version v."""
-    dest.mkdir(parents=True)
-    ign = shutil.ignore_patterns("__pycache__", "*.pyc")
-    for f in ("benchtop", "Benchtop.command", ".gitignore", "backend/requirements.txt", "backend/requirements-pdfa.txt",
-              "frontend/package.json"):
-        (dest / f).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(REPO / f, dest / f)
-    for d in ("backend/app", "frontend/src", "deploy", "docs"):
-        shutil.copytree(REPO / d, dest / d, ignore=ign)
-    (dest / ".github/workflows").mkdir(parents=True)
-    shutil.copy2(REPO / "deploy/github-tests.yml", dest / ".github/workflows/tests.yml")
-    set_version(dest, v)
-    git(dest, "init", "-q", "-b", "main")
-    git(dest, "add", "-A")
-    git(dest, "commit", "-qm", f"v{v}: the version you have")
-    git(dest, "tag", f"v{v}")
-    return dest
-
-
-@pytest.fixture(scope="module")
-def venv(tmp_path_factory) -> Path:
-    """One Python environment for every copy (using this test run's packages, so nothing is downloaded)."""
-    d = tmp_path_factory.mktemp("venv") / ".venv"
-    subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", "--without-pip", str(d)], check=True)
-    return d
-
-
-def _attach_env(root: Path, venv: Path, build_ui: bool = True) -> None:
-    (root / "backend/.venv").symlink_to(venv)
-    want = subprocess.run("cksum < requirements.txt", shell=True, cwd=root / "backend", capture_output=True, text=True).stdout.strip()
-    (venv / ".requirements-installed").write_text(want)  # the same requirements everywhere: "already installed"
-    pdfa = subprocess.run("cksum < requirements-pdfa.txt", shell=True, cwd=root / "backend", capture_output=True, text=True).stdout.strip()
-    (venv / ".requirements-pdfa-tried").write_text(f"{want} {pdfa}")  # and the PDF/A package already tried (0.34)
-    if build_ui:
-        _built_ui(root)
-
-
-class Lab:
-    """A copy of Benchtop with its own data, run through the real launcher."""
-
-    def __init__(self, root: Path, data: Path, releases: Path | None = None):
-        self.root, self.data = root, data
-        # a stand-in npm that fails loudly: none of these updates should need to rebuild the interface
-        fake = data.parent / "fake-bin"
-        fake.mkdir(exist_ok=True)
-        (fake / "npm").write_text("#!/bin/sh\necho 'npm was called: the launcher thought the interface needed rebuilding' >&2\nexit 97\n")
-        (fake / "npm").chmod(0o755)
-        self.env = {
-            "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "HOME": str(data.parent), "LANG": "C.UTF-8",
-            "BENCHTOP_DATA_DIR": str(data), "BENCHTOP_PORT": str(_free_port()), "BENCHTOP_DEMO_PORT": str(_free_port()),
-            "BENCHTOP_NMR_AUTO_UPDATE": "off", "BENCHTOP_PUBCHEM": "off", "BENCHTOP_TIMESTAMPS": "off",
-            "BENCHTOP_UPDATE_URL": releases.as_uri() if releases else "file:///nonexistent",
-        }
-
-    def run(self, *args: str, ok: bool = True) -> subprocess.CompletedProcess:
-        r = subprocess.run(["bash", str(self.root / "benchtop"), *args], cwd=self.root, env=self.env,
-                           capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
-        out = r.stdout + r.stderr
-        if ok and r.returncode:
-            raise AssertionError(f"./benchtop {' '.join(args)} failed ({r.returncode}):\n{out}")
-        r.out = out  # type: ignore[attr-defined]
-        return r
-
-    def make_data(self) -> None:
-        subprocess.run([str(self.root / "backend/.venv/bin/python"), "-c",
-                        "from app.db import init_db, engine\nfrom sqlalchemy import text\ninit_db()\n"
-                        "with engine.begin() as c: c.execute(text(\"CREATE TABLE my_work (x TEXT)\")); "
-                        "c.execute(text(\"INSERT INTO my_work VALUES ('yield 87%')\"))"],
-                       cwd=self.root / "backend", env=self.env, check=True, capture_output=True)
-
-    def my_work(self) -> list[str]:
-        import sqlite3
-        with sqlite3.connect(self.data / "benchtop.db") as c:
-            return [r[0] for r in c.execute("SELECT x FROM my_work")]
-
-    def backups(self) -> list[Path]:
-        return sorted((self.data / "backups").glob("benchtop-backup-*.zip"))
-
-
-@pytest.fixture
-def git_lab(tmp_path, venv):
-    """GitHub (a bare repository) with 50.0.0 and a newer 50.1.0, and a clone of it at 50.0.0."""
-    src = make_program(tmp_path / "src", "50.0.0")
-    hub = tmp_path / "github.git"
-    git(tmp_path, "clone", "-q", "--bare", str(src), str(hub))
-    clone = tmp_path / "benchtop"
-    git(tmp_path, "clone", "-q", str(hub), str(clone))
-    _attach_env(clone, venv)
-    set_version(src, "50.1.0")
-    (src / "backend/app/new_in_50_1.py").write_text("# new\n")
-    git(src, "add", "-A")
-    git(src, "commit", "-qm", "v50.1.0: a newer version\n\n- Something better\n\nCo-Authored-By: X <x@example.invalid>")
-    git(src, "tag", "v50.1.0")
-    git(src, "push", "-q", str(hub), "main", "--tags")
-    lab = Lab(clone, tmp_path / "data")
-    lab.make_data()
-    return lab, src, hub
+# The Benchtop copies these tests update (Lab), their Python environment (venv), GitHub with a newer release
+# (git_lab) and an unzipped release with a newer one on the release list (zip_lab) are in tests/update_kit.py and
+# conftest.py, shared with tests/test_v36_3_updates.py and others.
 
 
 # ---------------------------------------------------------------- Git installs
@@ -280,56 +133,6 @@ class _pretend_benchtop_runs:
 
 
 # ---------------------------------------------------------------- zip installs
-
-
-def _zip_of(src: Path, out: Path) -> Path:
-    _built_ui(src)
-    return release.build_zip(src, version_of(src), out)
-
-
-def _releases_file(path: Path, zips: dict[str, Path], digest: str | None = None) -> Path:
-    rel = []
-    for v, z in zips.items():
-        sha = digest if digest is not None else hashlib.sha256(z.read_bytes()).hexdigest()
-        rel.append({"tag_name": f"v{v}", "name": f"Benchtop {v}", "html_url": f"https://example.invalid/releases/tag/v{v}",
-                    "body": f"Notes for {v}", "published_at": "2026-10-21T00:00:00Z", "draft": False, "prerelease": False,
-                    "assets": [{"name": z.name, "browser_download_url": z.as_uri(), "digest": f"sha256:{sha}"}]})
-    path.write_text(json.dumps(rel))
-    return path
-
-
-@pytest.fixture
-def zip_lab(tmp_path, venv):
-    src = make_program(tmp_path / "src", "50.0.0")
-    (src / "docs/OLD-NOTES.md").write_text("gone in 50.1.0\n")
-    git(src, "add", "-A")
-    git(src, "commit", "-qm", "an extra doc")
-    old_zip = _zip_of(src, tmp_path / "zips")
-    with zipfile.ZipFile(old_zip) as z:
-        z.extractall(tmp_path / "unpacked")
-    root = tmp_path / "benchtop"
-    (tmp_path / "unpacked/benchtop").rename(root)
-    for f in ("benchtop", "Benchtop.command"):
-        (root / f).chmod(0o755)
-    # unzipped days after the release was built, as people do: the folders are dated then (0.18 rebuilt the
-    # interface on every fresh zip install because of this, which needs Node)
-    later = time.time() + 3 * 86400
-    for d in [root, *[p for p in root.rglob("*") if p.is_dir()]]:
-        os.utime(d, (later, later))
-    _attach_env(root, venv, build_ui=False)  # the zip's own interface, with the zip's dates
-    (root / "my-notes.txt").write_text("mine\n")  # things people keep in the Benchtop folder
-    (root / "my-backups").mkdir()
-    (root / "my-backups/precious.zip").write_text("x")
-    set_version(src, "50.1.0")
-    (src / "backend/app/new_in_50_1.py").write_text("# new\n")
-    git(src, "rm", "-q", "docs/OLD-NOTES.md")
-    git(src, "add", "-A")
-    git(src, "commit", "-qm", "v50.1.0: newer")
-    new_zip = _zip_of(src, tmp_path / "zips")
-    rel = _releases_file(tmp_path / "releases.json", {"50.1.0": new_zip, "50.0.0": old_zip})
-    lab = Lab(root, tmp_path / "data", rel)
-    lab.make_data()
-    return lab, new_zip, old_zip
 
 
 @needs_tools

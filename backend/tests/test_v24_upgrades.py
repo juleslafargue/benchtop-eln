@@ -14,104 +14,26 @@ tests/make_upgrade_fixture.py, which the release routine runs for each new versi
 - a Benchtop older than the data still refuses it (TooNew)
 
 A normal run tries five of them (KEY_VERSIONS and the newest); BENCHTOP_UPGRADE_TESTS=all tries every one. The browser
-side: `python tests/smoke_browser.py --upgraded v0.9.3` opens every page on the oldest demo lab, upgraded.
+side: `python tests/smoke_browser.py --upgraded v0.9.3` opens every page on the oldest demo lab, upgraded. Restoring,
+upgrading and running a server on the data are in tests/update_kit.py, shared with other upgrade tests.
 """
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
-import os
-import shutil
-import socket
 import sqlite3
-import subprocess
-import sys
-import time
 import zipfile
 from pathlib import Path
 
 import httpx
 import pytest
 
+from tests.update_kit import UPGRADES, chosen, fixtures, index, restore_and_upgrade, run, server, tables
+
 pytestmark = pytest.mark.skipif(not (Path(__file__).resolve().parent / "upgrades").is_dir(),
                                 reason="the release zip leaves the upgrade test's data out; it's in the Git repository")
 
-BACKEND = Path(__file__).resolve().parents[1]
-UPGRADES = Path(__file__).resolve().parent / "upgrades"
 DEMO_PW, SEED_PW, ADMIN_PW = "demo-lab-password", "benchtop123", "admin-fixture-pw"
-
-
-def _key(name: str) -> tuple[int, ...]:
-    return tuple(int(x) for x in name.removeprefix("v").removesuffix(".zip").split("."))
-
-
-def fixtures() -> list[str]:
-    return sorted((p.stem for p in UPGRADES.glob("v*.zip")), key=_key)
-
-
-# Each version takes 15-20 s, so a normal run tries the ones that stand for the rest: the oldest, the first demo lab,
-# the first with numbered upgrade steps, the first that kept files beside the zip, and the newest. GitHub's
-# "Upgrades from every past version" job runs them all (BENCHTOP_UPGRADE_TESTS=all), four at a time.
-KEY_VERSIONS = ("v0.7.1", "v0.9.3", "v0.13.0", "v0.15.0")
-
-
-def chosen() -> list[str]:
-    have = fixtures()
-    if os.environ.get("BENCHTOP_UPGRADE_TESTS", "").lower() == "all":
-        return have
-    return [n for n in have if n in KEY_VERSIONS] + have[-1:]
-
-
-def index() -> dict:
-    return json.loads((UPGRADES / "fixtures.json").read_text())
-
-
-def env_for(data: Path, **extra: str) -> dict[str, str]:
-    e = {**os.environ, "BENCHTOP_DATA_DIR": str(data), "BENCHTOP_PUBCHEM": "off", "BENCHTOP_DOI": "off", "BENCHTOP_TIMESTAMPS": "off",
-         "BENCHTOP_NMR_AUTO_UPDATE": "off", "BENCHTOP_UPDATE_CHECK": "off", "BENCHTOP_INSTRUMENT_SCAN_SECONDS": "0",
-         "BENCHTOP_BACKUP_INTERVAL_HOURS": "0", "PYTHONDONTWRITEBYTECODE": "1"}
-    for k in ("BENCHTOP_BACKUP_DIR", "BENCHTOP_DATABASE_URL", "BENCHTOP_DEMO", "BENCHTOP_SECRET_KEY", "BENCHTOP_ADMIN_PASSWORD"):
-        e.pop(k, None)
-    return {**e, **extra}
-
-
-def run(args: list[str], data: Path, **extra: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, *args], cwd=BACKEND, env=env_for(data, **extra), capture_output=True, text=True, timeout=600)
-
-
-def place_backup(name: str, folder: Path) -> Path:
-    """The version's backup as it made it: its zip (files back inside it, before 0.15), and the files folder beside."""
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"benchtop-backup-{name}.zip"
-    shutil.copyfile(UPGRADES / f"{name}.zip", target)
-    held = index()[name].get("files_in_zip", [])
-    if held:
-        with zipfile.ZipFile(target, "a") as z:
-            for sha in held:
-                z.write(UPGRADES / "files" / sha[:2] / sha, f"attachments/{sha[:2]}/{sha}", compress_type=zipfile.ZIP_STORED)
-    with zipfile.ZipFile(target) as z:
-        manifest = json.loads(z.read("manifest.json"))
-    for sha in manifest.get("files", {}):
-        dst = folder / "benchtop-files" / sha[:2] / sha
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(UPGRADES / "files" / sha[:2] / sha, dst)
-    return target
-
-
-def restore_and_upgrade(name: str, root: Path) -> dict:
-    """Restore the old backup with today's `./benchtop restore`, then start today's Benchtop on it."""
-    zp = place_backup(name, root / "from-old-version")
-    data = root / "data"
-    with zipfile.ZipFile(zp) as z:
-        old_db = z.read("benchtop.db")
-    (root / "old.db").write_bytes(old_db)
-    r = run(["-m", "app.backup", "restore", str(zp)], data)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert (data / "benchtop.db").read_bytes() == old_db
-    r = run(["-c", "from app.db import init_db; init_db()"], data, BENCHTOP_BACKUP_INTERVAL_HOURS="24")
-    assert r.returncode == 0, r.stdout + r.stderr
-    return {"data": data, "old_db": root / "old.db", "log": r.stderr}
 
 
 # Bytes 92-99 of an SQLite file's header: "version-valid-for" (92-95) and SQLITE_VERSION_NUMBER (96-99)
@@ -129,16 +51,6 @@ def same_sqlite_data(a: bytes, b: bytes) -> bool:
         return False
     skip = SQLITE_VERSION_STAMP
     return a[:skip.start] == b[:skip.start] and a[skip.stop:] == b[skip.stop:]
-
-
-def tables(db: Path) -> dict[str, tuple[list[str], list[tuple]]]:
-    with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as c:
-        names = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
-        out = {}
-        for t in names:
-            cols = [r[1] for r in c.execute(f'PRAGMA table_info("{t}")')]
-            out[t] = (cols, c.execute(f'SELECT {", ".join(chr(34) + x + chr(34) for x in cols)} FROM "{t}" ORDER BY rowid').fetchall())
-    return out
 
 
 def schema_version(db: Path) -> int:
@@ -269,39 +181,7 @@ def test_every_released_version_has_upgrade_data():
             assert hashlib.sha256(f.read_bytes()).hexdigest() == f.name, f"upgrades/files/{f.name} is damaged"
 
 
-# ------------------------------------------------------------------ a real server, and what it's asked
-
-@contextlib.contextmanager
-def server(data: Path, **extra: str):
-    """Benchtop's own web server on the data, as `./benchtop start` runs it. Yields its address and its log."""
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    log = data.parent / f"server-{port}.log"
-    with open(log, "w") as f:  # a file, not a pipe: an unread pipe fills up and stalls the server
-        p = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port)], cwd=BACKEND,
-                             env=env_for(data, **extra), stdout=f, stderr=subprocess.STDOUT)
-        base = f"http://127.0.0.1:{port}"
-        try:
-            for _ in range(240):
-                try:
-                    if httpx.get(base + "/api/health", timeout=1).status_code == 200:
-                        break
-                except httpx.HTTPError:
-                    pass
-                if p.poll() is not None:
-                    raise AssertionError("The server stopped:\n" + log.read_text()[-4000:])
-                time.sleep(0.25)
-            else:
-                raise AssertionError("The server didn't start:\n" + log.read_text()[-4000:])
-            yield base, log
-        finally:
-            p.terminate()
-            try:
-                p.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                p.kill()
-
+# ------------------------------------------------------------------ what a real server is asked
 
 def walk(base: str, db: Path) -> list[str]:
     """Sign in as everyone; open every page's data, every record (report, history, audit trail, signatures) and every

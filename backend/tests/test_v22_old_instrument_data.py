@@ -13,7 +13,7 @@ from sqlmodel import Session, select
 
 from app.db import engine
 from app.models import AuditEvent
-from test_v16_instruments import add, bruker, folder, get, inbox, new_exp, people, scan, sign  # noqa: F401  (fixtures)
+from test_v16_instruments import bruker, get, inbox, new_exp, scan, sign
 
 
 def old(client, h, inst, **params):

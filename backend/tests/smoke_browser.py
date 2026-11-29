@@ -45,7 +45,7 @@ def main(argv: list[str]) -> int:
            "BENCHTOP_NMR_AUTO_UPDATE": "off", "BENCHTOP_BACKUP_INTERVAL_HOURS": "0", "BENCHTOP_STATIC_DIR": str(DIST)}
     if len(argv) > 2 and argv[1] == "--upgraded":
         sys.path.insert(0, str(BACKEND / "tests"))
-        from test_v24_upgrades import restore_and_upgrade
+        from update_kit import restore_and_upgrade
         print(f"Restoring the {argv[2]} demo lab and upgrading it…", flush=True)
         data = restore_and_upgrade(argv[2], data)["data"]
         env["BENCHTOP_DATA_DIR"] = str(data)

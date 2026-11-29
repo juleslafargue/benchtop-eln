@@ -24,24 +24,10 @@ from app import archive
 from app.db import engine
 from app.models import Experiment, Notebook, Signature
 from tests import pdfa_checks
-from tests.fake_tsa import FakeTSA
 
 PW = "lab-bench-pw-2026"
 JDX = b"##TITLE=t\n##JCAMP-DX=4.24\n##DATA TYPE=NMR SPECTRUM\n##.OBSERVE NUCLEUS=^1H\n##XYDATA=(XY..XY)\n1.0, 2.0\n##END=\n"
 GLYPHS = "CDCl₃ δ 7.26 (s, 1H), µL, ± 0.1 °C, A → B, C≡N, 1.5 Å, ¹H, ¹³C, 10⁻³ M, [M+H]⁺, H₂O"
-
-
-@pytest.fixture()
-def tsa(monkeypatch):
-    from app import sitesettings, timestamps
-    fake = FakeTSA()
-    monkeypatch.delenv("BENCHTOP_TIMESTAMPS", raising=False)
-    monkeypatch.setattr(timestamps, "synchronous", True)
-    monkeypatch.setattr(timestamps, "transport", fake)
-    monkeypatch.setattr(timestamps, "_skip_until", 0.0)
-    sitesettings.update("timestamps", {"enabled": True, "tsa_url": "http://tsa.example.org"})
-    yield fake
-    sitesettings.update("timestamps", {"enabled": False})
 
 
 def Y(year: int) -> str:

@@ -34,25 +34,6 @@ def write_fixture(path, copies=2):
     w.close()
 
 
-@pytest.fixture(scope="module")
-def no_bundled():
-    real = nmrpredict.BUNDLED
-    nmrpredict.BUNDLED = Path("/nonexistent/nmr_shifts.sqlite")
-    nmrpredict.user_table().unlink(missing_ok=True)
-    nmrpredict.reset_cache()
-    yield
-    nmrpredict.BUNDLED = real
-    nmrpredict.user_table().unlink(missing_ok=True)
-    nmrpredict.reset_cache()
-
-
-@pytest.fixture(scope="module")
-def table(no_bundled, tmp_path_factory):
-    sd = tmp_path_factory.mktemp("nmr") / "nmrshiftdb2withsignals.sd"
-    write_fixture(sd)
-    return nmrpredict.build([sd], nmrpredict.user_table(), "NMRShiftDB2 fixture")
-
-
 def test_status_and_409_before_data(client, users, no_bundled):
     nmrpredict.user_table().unlink(missing_ok=True)
     nmrpredict.reset_cache()
