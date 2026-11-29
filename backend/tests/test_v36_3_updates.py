@@ -132,10 +132,9 @@ def test_update_and_rollback_leave_your_own_files_in_benchtops_folders(zip_lab, 
 
 
 @needs_tools
-def test_rollback_removes_a_new_top_level_file_of_the_newer_version(zip_lab, tmp_path):
+def test_rollback_removes_a_new_top_level_file_of_the_newer_version(zip_lab, zip_src, tmp_path):
     lab, _, _ = zip_lab
-    src = tmp_path / "src"
-    z = newer_zip(src, tmp_path / "zips2", "50.2.0", {"CITATION.cff": "cite me\n"})
+    z = newer_zip(zip_src, tmp_path / "zips2", "50.2.0", {"CITATION.cff": "cite me\n"})
     lab.run("upgrade", str(z))
     assert (lab.root / "CITATION.cff").exists()
     lab.run("rollback", "--yes")
@@ -273,10 +272,10 @@ exec /bin/rm "$@"
 
 
 @needs_tools
-def test_an_update_cut_off_while_it_removes_the_old_kept_copy_never_breaks_rollback(zip_lab, tmp_path):
+def test_an_update_cut_off_while_it_removes_the_old_kept_copy_never_breaks_rollback(zip_lab, zip_src, tmp_path):
     lab, new_zip, _ = zip_lab
     lab.run("upgrade", str(new_zip))
-    newest = newer_zip(tmp_path / "src", tmp_path / "zips3", "50.2.0")
+    newest = newer_zip(zip_src, tmp_path / "zips3", "50.2.0")
     env = {**lab.env, "PATH": f"{stand_in(tmp_path / 'cut-bin', 'rm', RM)}{os.pathsep}{lab.env['PATH']}"}
     run_in(lab, "upgrade", str(newest), env=env, new_session=True, ok=False)
     assert (lab.root / "backend/app/main.py").exists()

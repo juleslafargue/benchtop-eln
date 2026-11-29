@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -233,16 +234,35 @@ def git_lab(git_hub):
     return lab, src, hub
 
 
-@pytest.fixture
-def zip_lab(tmp_path, venv):
-    """A copy of 50.0.0 unzipped from its release zip, with its own data and some files of the person's own, a
-    release list (tmp_path/releases.json) offering 50.1.0 and 50.0.0, and their source (tmp_path/src, a Git
-    repository left at 50.1.0). Gives the lab and the two zips."""
-    src = make_program(tmp_path / "src", "50.0.0")
+@pytest.fixture(scope="session")
+def zip_releases(tmp_path_factory) -> dict[str, Path]:
+    """What every zip_lab starts from, made once a run (by each worker, with -n): the release zips of 50.0.0 (with
+    docs/OLD-NOTES.md) and 50.1.0 (without it, with backend/app/new_in_50_1.py), and their source, a Git repository
+    left at 50.1.0. Tests are given copies of these, never these."""
+    base = tmp_path_factory.mktemp("zip-releases")
+    src = make_program(base / "src", "50.0.0")
     (src / "docs/OLD-NOTES.md").write_text("gone in 50.1.0\n")
     git(src, "add", "-A")
     git(src, "commit", "-qm", "an extra doc")
-    old_zip = _zip_of(src, tmp_path / "zips")
+    old_zip = _zip_of(src, base / "zips")
+    set_version(src, "50.1.0")
+    (src / "backend/app/new_in_50_1.py").write_text("# new\n")
+    git(src, "rm", "-q", "docs/OLD-NOTES.md")
+    git(src, "add", "-A")
+    git(src, "commit", "-qm", "v50.1.0: newer")
+    new_zip = _zip_of(src, base / "zips")
+    return {"src": src, "old": old_zip, "new": new_zip}
+
+
+@pytest.fixture
+def zip_lab(zip_releases, tmp_path, venv):
+    """A copy of 50.0.0 unzipped from its release zip, with its own data and some files of the person's own, and a
+    release list (tmp_path/releases.json) offering 50.1.0 and 50.0.0. Gives the lab and this test's own copies of
+    the two zips."""
+    zips = tmp_path / "zips"
+    zips.mkdir()
+    old_zip = Path(shutil.copy2(zip_releases["old"], zips))
+    new_zip = Path(shutil.copy2(zip_releases["new"], zips))
     with zipfile.ZipFile(old_zip) as z:
         z.extractall(tmp_path / "unpacked")
     root = tmp_path / "benchtop"
@@ -258,13 +278,14 @@ def zip_lab(tmp_path, venv):
     (root / "my-notes.txt").write_text("mine\n")  # things people keep in the Benchtop folder
     (root / "my-backups").mkdir()
     (root / "my-backups/precious.zip").write_text("x")
-    set_version(src, "50.1.0")
-    (src / "backend/app/new_in_50_1.py").write_text("# new\n")
-    git(src, "rm", "-q", "docs/OLD-NOTES.md")
-    git(src, "add", "-A")
-    git(src, "commit", "-qm", "v50.1.0: newer")
-    new_zip = _zip_of(src, tmp_path / "zips")
     rel = _releases_file(tmp_path / "releases.json", {"50.1.0": new_zip, "50.0.0": old_zip})
     lab = Lab(root, tmp_path / "data", rel)
     lab.make_data()
     return lab, new_zip, old_zip
+
+
+@pytest.fixture
+def zip_src(zip_releases, tmp_path) -> Path:
+    """This test's own copy (tmp_path/src) of the source zip_lab's releases were made from: a Git repository at
+    50.1.0, to make newer releases from."""
+    return Path(shutil.copytree(zip_releases["src"], tmp_path / "src", symlinks=True))
