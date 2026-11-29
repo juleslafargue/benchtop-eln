@@ -10,7 +10,8 @@ repository for GitHub, a release list on disk, a stand-in npm, git, rm and docke
 - U5  a lab server whose new version didn't build says so, and the next run builds it
 - U6  `upgrade ZIP` refuses a Git copy (it deleted hundreds of tracked files)
 - U7  a failed or same-version update keeps the way back from the previous update
-- U8  a Git update cut off part-way: nothing runs on the mix, and rollback puts the old version back
+- U8  a Git update cut off part-way: nothing runs on the mix, and rollback puts the old version back (while another
+      Git program runs, it leaves Git's lock alone and says to close it)
 - U9  a release tag moved on GitHub, and Git's own message when fetching fails
 - U10 one Benchtop per data folder; update and friends see a Benchtop running on another port
 - U11 a Python environment whose Python is gone is rebuilt
@@ -472,8 +473,17 @@ exec "$REAL_GIT" "$@"
 """
 
 
-@needs_tools
-def test_a_git_update_cut_off_part_way_wont_run_and_rollback_puts_the_old_version_back(git_hub, tmp_path):
+# a stand-in ps: rollback looks for a running Git (`ps -A -o stat= -o comm=`) before it removes the lock Git left. The
+# real one lists the whole computer, where other tests (or GitHub Desktop) may be running Git at that moment
+PS = """#!/bin/sh
+cat "$FAKE_PS"
+"""
+NO_GIT = "Ss   /sbin/launchd\nS+   -bash\nS    /usr/bin/python3\n"
+
+
+def _cut_off_git_update(git_hub, tmp_path) -> str:
+    """Start an update to 50.1.0 and cut it off part-way, as GIT does; rollback then sees the processes in FAKE_PS.
+    Returns the commit the copy was on before."""
     lab, src, hub, publish = git_hub
     old_rev = git(lab.root, "rev-parse", "HEAD").strip()
     publish("50.1.0", {"backend/app/new_in_50_1.py": "# new\n"})
@@ -481,6 +491,16 @@ def test_a_git_update_cut_off_part_way_wont_run_and_rollback_puts_the_old_versio
            "PATH": f"{stand_in(tmp_path / 'cut-git', 'git', GIT)}{os.pathsep}{lab.env['PATH']}"}
     run_in(lab, "update", "--yes", env=env, new_session=True, ok=False)
     assert version_of(lab.root) == "50.1.0" and (lab.root / ".git/index.lock").exists()  # the mix
+    lab.env["PATH"] = f"{stand_in(tmp_path / 'ps-bin', 'ps', PS)}{os.pathsep}{lab.env['PATH']}"
+    lab.env["FAKE_PS"] = str(tmp_path / "processes")
+    (tmp_path / "processes").write_text(NO_GIT)
+    return old_rev
+
+
+@needs_tools
+def test_a_git_update_cut_off_part_way_wont_run_and_rollback_puts_the_old_version_back(git_hub, tmp_path):
+    lab, src, hub, publish = git_hub
+    old_rev = _cut_off_git_update(git_hub, tmp_path)
 
     for cmd in (["update", "--yes"], ["backup"], ["upgrade", str(tmp_path / "x.zip")]):
         r = lab.run(*cmd, ok=False)
@@ -492,6 +512,31 @@ def test_a_git_update_cut_off_part_way_wont_run_and_rollback_puts_the_old_versio
     assert lab.my_work() == ["yield 87%"]
     again = lab.run("update", "--yes")
     assert "Updated: Benchtop 50.0.0 -> 50.1.0" in again.out and (lab.root / "backend/app/new_in_50_1.py").exists()
+
+
+@needs_tools
+def test_rollback_after_a_cut_off_git_update_leaves_gits_lock_while_another_git_runs(git_hub, tmp_path):
+    lab, src, hub, publish = git_hub
+    old_rev = _cut_off_git_update(git_hub, tmp_path)
+    # GitHub Desktop (whose name isn't Git) and a Git it runs; a Git that has ended (Z) is no longer running
+    (tmp_path / "processes").write_text("Ss   /sbin/launchd\n"
+                                        "S    /Applications/GitHub Desktop.app/Contents/MacOS/GitHub Desktop\n"
+                                        "S    /usr/bin/git\n Z   git\n")
+    r = lab.run("rollback", "--yes", ok=False)
+    assert r.returncode == 1 and "index.lock" in r.out, r.out  # Git's own message, above
+    assert ("Git couldn't go back (see above). Close GitHub Desktop and any other Git program, then run ./benchtop "
+            "rollback again.") in r.out
+    assert (lab.root / ".git/index.lock").exists() and version_of(lab.root) == "50.1.0", "the lock is that Git's"
+    assert lab.my_work() == ["yield 87%"]
+    r = lab.run("backup", ok=False)
+    assert r.returncode == 1 and "was cut off part-way" in r.out  # still won't run on the mix
+
+    (tmp_path / "processes").write_text(NO_GIT + " Z   git\nZ    /usr/bin/git\n")  # Git has closed
+    back = lab.run("rollback", "--yes")
+    assert "Back on Benchtop 50.0.0" in back.out and version_of(lab.root) == "50.0.0"
+    assert git(lab.root, "rev-parse", "HEAD").strip() == old_rev
+    assert changes(lab.root) == "" and not (lab.root / ".git/index.lock").exists()
+    assert lab.my_work() == ["yield 87%"]
 
 
 # ---------------------------------------------------------------- U9: a moved tag, and Git's own message
