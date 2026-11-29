@@ -119,7 +119,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 30
     env:
-      BENCHTOP_TEST_LANG: en_US.UTF-8  # a Mac Terminal's locale (tests/update_kit.py; macOS has no C.UTF-8)
+      BENCHTOP_TEST_LANG: en_US.UTF-8  # the tests' locale (tests/update_kit.py): a Mac Terminal's
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -128,28 +128,29 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - run: pip install -r backend/requirements-dev.txt pytest-xdist
-      - name: Every bash is macOS's own 3.2 (the tests and the launcher call it by name; Homebrew's would come first)
+      - name: macOS's own bash 3.2 and tools come first (the tests and the launcher call bash by name)
         run: |
           mkdir -p "$RUNNER_TEMP/mac-bash"
           ln -sf /bin/bash "$RUNNER_TEMP/mac-bash/bash"
-          echo "$RUNNER_TEMP/mac-bash" >> "$GITHUB_PATH"
+          # each line goes first: bash 3.2, then this Python, then macOS's tools ahead of Homebrew's
+          for d in /sbin /usr/sbin /bin /usr/bin "$pythonLocation/bin" "$RUNNER_TEMP/mac-bash"; do echo "$d" >> "$GITHUB_PATH"; done
       - name: It is bash 3.2, and it stops on "$V…" as a Mac does (the 0.36.4 bug)
         run: |
-          echo "bash: $(command -v bash) -> $(bash -c 'echo $BASH'): $(bash --version | head -1)"
+          echo "bash: $(command -v bash) -> $(bash --version | head -1)"
           test "$(command -v bash)" = "$RUNNER_TEMP/mac-bash/bash"
           bash --version | head -1 | grep -q 'version 3\.2\.'
-          for t in ps stat sed mktemp unzip curl shasum git; do echo "$t: $(command -v $t)"; done
+          for t in ps stat sed mktemp unzip curl shasum git; do
+            echo "$t: $(command -v "$t")"
+            case "$(command -v "$t")" in /bin/*|/usr/bin/*) ;; *) echo "::error::$t isn't macOS's own"; exit 1 ;; esac
+          done
           echo "cores: $(sysctl -n hw.ncpu)"
-          echo "locales: $(locale -a | grep -ixE 'c\.utf-?8|en_us\.utf-?8' | tr '\n' ' ')"
           printf 'set -u\nV=1\necho "${V}…"\n' > "$RUNNER_TEMP/braced.sh"
           printf 'set -u\nV=1\necho "$V…"\n' > "$RUNNER_TEMP/unbraced.sh"
-          for l in C.UTF-8 "$BENCHTOP_TEST_LANG"; do
-            echo "LANG=$l, \"\${V}…\": $(env -i PATH="$PATH" LANG="$l" bash "$RUNNER_TEMP/braced.sh" 2>&1)"
-            echo "LANG=$l, \"\$V…\": $(env -i PATH="$PATH" LANG="$l" bash "$RUNNER_TEMP/unbraced.sh" 2>&1)"
-          done
-          env -i PATH="$PATH" LANG="$BENCHTOP_TEST_LANG" bash "$RUNNER_TEMP/braced.sh" | grep -qx '1…'
-          if env -i PATH="$PATH" LANG="$BENCHTOP_TEST_LANG" bash "$RUNNER_TEMP/unbraced.sh" > "$RUNNER_TEMP/canary.txt" 2>&1 \
-             || ! grep -q "unbound variable" "$RUNNER_TEMP/canary.txt"; then
+          a=$(env -i PATH="$PATH" LANG="$BENCHTOP_TEST_LANG" bash "$RUNNER_TEMP/braced.sh" 2>&1) && sa=0 || sa=$?
+          b=$(env -i PATH="$PATH" LANG="$BENCHTOP_TEST_LANG" bash "$RUNNER_TEMP/unbraced.sh" 2>&1) && sb=0 || sb=$?
+          echo "LANG=$BENCHTOP_TEST_LANG, set -u, V=1: \"\${V}…\" gives [$a] (exit $sa); \"\$V…\" gives [$b] (exit $sb)"
+          test "$sa" = 0 && test "$a" = "1…"
+          if [ "$sb" = 0 ] || ! printf '%s' "$b" | LC_ALL=C grep -aq "unbound variable"; then
             echo "::error::bash here doesn't stop on \"\$V…\" as a Mac's does: this job wouldn't catch the 0.36.4 bug"
             exit 1
           fi

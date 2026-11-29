@@ -39,8 +39,8 @@ UPGRADES = Path(__file__).resolve().parent / "upgrades"
 HAVE_TOOLS = all(shutil.which(t) for t in ("git", "unzip", "curl", "bash"))
 needs_tools = pytest.mark.skipif(not HAVE_TOOLS, reason="needs git, unzip, curl and bash")
 # The locale the launcher and the shell scripts run in: C.UTF-8, unless BENCHTOP_TEST_LANG names another. GitHub's Mac
-# job sets en_US.UTF-8, a Mac Terminal's: macOS has no C.UTF-8, so its bash would fall back to plain C there and miss
-# what only goes wrong in a UTF-8 locale (0.36.4).
+# job sets en_US.UTF-8, a Mac Terminal's (older macOS versions have no C.UTF-8, and bash there would fall back to plain
+# C and miss what only goes wrong in a UTF-8 locale, as in 0.36.4).
 LANG = os.environ.get("BENCHTOP_TEST_LANG") or "C.UTF-8"
 
 
