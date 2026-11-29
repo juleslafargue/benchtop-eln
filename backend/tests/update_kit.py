@@ -1,6 +1,6 @@
 """Shared pieces for the tests of updating, installing and upgrading (a plain module: no tests, no fixtures).
 
-- A small Benchtop to update, run through the real launcher: make_program (the parts the launcher needs, as a Git
+- A small Benchtop to update, run through the real launcher: LANG (the locale it runs in), make_program (the parts the launcher needs, as a Git
   repository), set_version and version_of, git, _attach_env (a copy's link to the test Python environment), Lab (a
   copy with its own data), run_in (./benchtop from any folder), stand_in (a stand-in command for the PATH),
   _free_port and needs_tools.
@@ -38,6 +38,10 @@ BACKEND = REPO / "backend"
 UPGRADES = Path(__file__).resolve().parent / "upgrades"
 HAVE_TOOLS = all(shutil.which(t) for t in ("git", "unzip", "curl", "bash"))
 needs_tools = pytest.mark.skipif(not HAVE_TOOLS, reason="needs git, unzip, curl and bash")
+# The locale the launcher and the shell scripts run in: C.UTF-8, unless BENCHTOP_TEST_LANG names another. GitHub's Mac
+# job sets en_US.UTF-8, a Mac Terminal's: macOS has no C.UTF-8, so its bash would fall back to plain C there and miss
+# what only goes wrong in a UTF-8 locale (0.36.4).
+LANG = os.environ.get("BENCHTOP_TEST_LANG") or "C.UTF-8"
 
 
 def _load_release():
@@ -124,7 +128,7 @@ class Lab:
         (fake / "npm").write_text("#!/bin/sh\necho 'npm was called: the launcher thought the interface needed rebuilding' >&2\nexit 97\n")
         (fake / "npm").chmod(0o755)
         self.env = {
-            "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "HOME": str(data.parent), "LANG": "C.UTF-8",
+            "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}", "HOME": str(data.parent), "LANG": LANG,
             "BENCHTOP_DATA_DIR": str(data), "BENCHTOP_PORT": str(_free_port()), "BENCHTOP_DEMO_PORT": str(_free_port()),
             "BENCHTOP_NMR_AUTO_UPDATE": "off", "BENCHTOP_PUBCHEM": "off", "BENCHTOP_TIMESTAMPS": "off",
             "BENCHTOP_UPDATE_URL": releases.as_uri() if releases else "file:///nonexistent",

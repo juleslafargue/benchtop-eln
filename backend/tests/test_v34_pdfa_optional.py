@@ -20,6 +20,7 @@ from app import archive, pdfa
 from app.db import engine
 from tests import pdfa_checks
 from tests.test_v34_archive import J, dated, record, sign, wait
+from tests.update_kit import LANG
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -116,7 +117,7 @@ def test_the_launcher_carries_on_when_the_pdfa_package_cant_be_installed(tmp_pat
     log, fails = tmp_path / "python.log", tmp_path / "pdfa-fails"
     fails.write_text("")
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "BENCHTOP_DATA_DIR": str(tmp_path / "data"),
-           "STUB_LOG": str(log), "STUB_PDFA_FAILS": str(fails), "LANG": "C.UTF-8"}
+           "STUB_LOG": str(log), "STUB_PDFA_FAILS": str(fails), "LANG": LANG}
 
     def run():
         log.write_text("")

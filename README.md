@@ -482,7 +482,8 @@ To serve the built app from the API (what the Docker image does):
 
 **Automatic tests on GitHub.** `.github/workflows/tests.yml` runs on every push: the server tests, upgrades
 from every past version, API fuzzing (thousands of odd requests to every endpoint), pull-the-plug tests (Benchtop killed
-mid-save, mid-backup, mid-upgrade and mid-restore, then started again), a type-check and build of the app, and a browser pass over every page of the demo lab
+mid-save, mid-backup, mid-upgrade and mid-restore, then started again), the tests that update, roll back, back up and
+restore through the real launcher once more on a Mac (with macOS's own bash 3.2 and tools), a type-check and build of the app, and a browser pass over every page of the demo lab
 on desktop, phone and dark mode (also on the oldest demo lab, upgraded). Results are in the repository's *Actions* tab. The workflow's source is
 `deploy/github-tests.yml`; `./benchtop` keeps the copy in `.github/` up to date.
 

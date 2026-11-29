@@ -110,6 +110,59 @@ jobs:
         working-directory: backend
         run: python tests/crash_test.py
 
+  mac:
+    # The tests that run the real launcher and shell scripts (./benchtop update, rollback, upgrade, backup and restore,
+    # the data lock, deploy/update-server.sh) on a Mac, with macOS's own bash 3.2 and tools (BSD ps, stat, sed, mktemp,
+    # unzip, curl, shasum), in a Mac's UTF-8 locale. Bash 5 on Linux reads some lines differently: from 0.19.0 to
+    # 0.36.3, ./benchtop update stopped on every Mac zip copy and no test saw it.
+    name: Updating on a Mac (macOS bash 3.2)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      BENCHTOP_TEST_LANG: en_US.UTF-8  # a Mac Terminal's locale (tests/update_kit.py; macOS has no C.UTF-8)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r backend/requirements-dev.txt pytest-xdist
+      - name: Every bash is macOS's own 3.2 (the tests and the launcher call it by name; Homebrew's would come first)
+        run: |
+          mkdir -p "$RUNNER_TEMP/mac-bash"
+          ln -sf /bin/bash "$RUNNER_TEMP/mac-bash/bash"
+          echo "$RUNNER_TEMP/mac-bash" >> "$GITHUB_PATH"
+      - name: It is bash 3.2, and it stops on "$V…" as a Mac does (the 0.36.4 bug)
+        run: |
+          echo "bash: $(command -v bash) -> $(bash -c 'echo $BASH'): $(bash --version | head -1)"
+          test "$(command -v bash)" = "$RUNNER_TEMP/mac-bash/bash"
+          bash --version | head -1 | grep -q 'version 3\.2\.'
+          for t in ps stat sed mktemp unzip curl shasum git; do echo "$t: $(command -v $t)"; done
+          echo "cores: $(sysctl -n hw.ncpu)"
+          echo "locales: $(locale -a | grep -ixE 'c\.utf-?8|en_us\.utf-?8' | tr '\n' ' ')"
+          printf 'set -u\nV=1\necho "${V}…"\n' > "$RUNNER_TEMP/braced.sh"
+          printf 'set -u\nV=1\necho "$V…"\n' > "$RUNNER_TEMP/unbraced.sh"
+          for l in C.UTF-8 "$BENCHTOP_TEST_LANG"; do
+            echo "LANG=$l, \"\${V}…\": $(env -i PATH="$PATH" LANG="$l" bash "$RUNNER_TEMP/braced.sh" 2>&1)"
+            echo "LANG=$l, \"\$V…\": $(env -i PATH="$PATH" LANG="$l" bash "$RUNNER_TEMP/unbraced.sh" 2>&1)"
+          done
+          env -i PATH="$PATH" LANG="$BENCHTOP_TEST_LANG" bash "$RUNNER_TEMP/braced.sh" | grep -qx '1…'
+          if env -i PATH="$PATH" LANG="$BENCHTOP_TEST_LANG" bash "$RUNNER_TEMP/unbraced.sh" > "$RUNNER_TEMP/canary.txt" 2>&1 \
+             || ! grep -q "unbound variable" "$RUNNER_TEMP/canary.txt"; then
+            echo "::error::bash here doesn't stop on \"\$V…\" as a Mac's does: this job wouldn't catch the 0.36.4 bug"
+            exit 1
+          fi
+      - name: Update, roll back, upgrade, back up and restore through the launcher
+        working-directory: backend
+        run: >-
+          python -m pytest -q -n 3
+          tests/test_v19_updates.py tests/test_v36_3_updates.py tests/test_v21_1_upgrade_backup.py
+          tests/test_v24_2_crash_fixes.py tests/test_v36_4_shell_scripts.py tests/test_v21_references.py
+          tests/test_v34_pdfa_optional.py
+          tests/test_v34_archive.py::test_the_printed_fingerprint_command_gives_the_records_fingerprint
+          tests/test_v36_beyond_chemistry.py::test_the_eln_says_how_to_check_it_and_its_one_liner_works_as_printed
+
   frontend:
     name: Build the app
     runs-on: ubuntu-latest
@@ -267,7 +320,7 @@ jobs:
     # page, with notes from the commits and a ready-to-run zip (interface built, so no Node needed). That's what
     # ./benchtop update, deploy/update-server.sh and the admin's "newer version" notice look for.
     name: Publish a release (when the version changed on main)
-    needs: [backend, upgrades, fuzzing, crashes, frontend, browser, docker]
+    needs: [backend, upgrades, fuzzing, crashes, mac, frontend, browser, docker]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15

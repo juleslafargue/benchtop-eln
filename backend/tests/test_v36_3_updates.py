@@ -41,7 +41,7 @@ import pytest
 from app import install, updates
 from app.config import settings
 from tests.update_kit import (
-    REPO, Lab, _free_port, _zip_of, git, make_program, needs_tools, run_in, set_version, stand_in, version_of,
+    LANG, REPO, Lab, _free_port, _zip_of, git, make_program, needs_tools, run_in, set_version, stand_in, version_of,
 )
 
 PREV = ".benchtop-previous"
@@ -331,7 +331,7 @@ def server(git_hub, tmp_path):
     state = tmp_path / "running-version"
     state.write_text("50.0.0\n")
     env = {"PATH": f"{stand_in(tmp_path / 'docker-bin', 'docker', DOCKER)}{os.pathsep}{os.environ['PATH']}",
-           "HOME": str(tmp_path), "LANG": "C.UTF-8", "FAKE_STATE": str(state)}
+           "HOME": str(tmp_path), "LANG": LANG, "FAKE_STATE": str(state)}
 
     def run(*args: str, **extra: str) -> subprocess.CompletedProcess:
         r = subprocess.run(["bash", str(lab.root / "deploy/update-server.sh"), *args], cwd=tmp_path, env={**env, **extra},
